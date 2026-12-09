@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour un fonctionnement hors ligne.
 // Pensez à incrémenter VERSION à chaque modification des fichiers pour forcer la mise à jour.
-const VERSION = 'v2';
+const VERSION = 'v3';
 const CACHE = `habitudes-${VERSION}`;
 
 const ASSETS = [
@@ -12,6 +12,7 @@ const ASSETS = [
   './js/dates.js',
   './js/stats.js',
   './js/gestures.js',
+  './js/gamification.js',
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',

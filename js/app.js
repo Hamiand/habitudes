@@ -2,8 +2,12 @@ import { db } from './db.js';
 import { todayKey, addDays, fromKey, isScheduled, describeFrequency } from './dates.js';
 import { computeStats, targetOf } from './stats.js';
 import { enableSwipe, enablePullToRefresh } from './gestures.js';
+import {
+  pointsFor, totalPoints, indexByDate, dayState, overallStreak,
+  MILESTONES, newMilestones, lastSummarySunday, weekSummary, quoteOfDay,
+} from './gamification.js';
 
-const APP_VERSION = '1.1';
+const APP_VERSION = '1.2';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -16,7 +20,7 @@ const fmtWeekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long' });
 const fmtShort = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 
 const RING = 2 * Math.PI * 19; // circonférence de l'anneau de progression
-const VIEWS = ['today', 'stats', 'settings']; // ordre des onglets (sens des glissements)
+const VIEWS = ['today', 'stats', 'profile', 'settings']; // ordre des onglets (sens des glissements)
 
 const state = {
   view: 'today',
@@ -24,7 +28,10 @@ const state = {
   today: todayKey(),
   habits: [],
   counts: new Map(), // habitId -> nombre, pour state.date
-  settings: { haptics: true },
+  settings: { haptics: true, badges: [], lastSummary: null },
+  overall: { current: 0, longest: 0, perfectDays: 0 },
+  byDate: new Map(), // date -> Map(habitId -> count), toutes dates
+  perfectShown: null, // date dont le 🔥 est déjà affiché (pour n'animer qu'à l'apparition)
   editing: null,
   anim: null, // { id, prevCount, completed } : animation à jouer au prochain rendu
   installPrompt: null,
@@ -44,10 +51,18 @@ async function loadHabits() {
 }
 
 // ---------- Vue Aujourd'hui ----------
+// Recalcule la série globale à partir de tout l'historique
+async function refreshOverall() {
+  const entries = await db.getAllEntries();
+  state.byDate = indexByDate(entries);
+  state.overall = overallStreak(state.habits, state.byDate, state.today);
+  return entries;
+}
+
 async function renderToday() {
   const { date, today } = state;
-  const entries = await db.getEntriesByDate(date);
-  state.counts = new Map(entries.map((e) => [e.habitId, e.count]));
+  await refreshOverall();
+  state.counts = state.byDate.get(date) || new Map();
 
   const d = fromKey(date);
   let label;
@@ -58,6 +73,26 @@ async function renderToday() {
   $('#date-sub').textContent = date === today || date === addDays(today, -1) ? cap(fmtLong.format(d)) : fmtDay.format(d);
   $('#next-day').disabled = date >= today;
   $('#back-today').hidden = date === today;
+
+  // 🔥 à côté de la date quand toutes les habitudes du jour sont terminées
+  const perfect = dayState(state.habits, state.byDate, date).state === 'perfect';
+  const fire = $('#date-fire');
+  fire.hidden = !perfect;
+  fire.classList.toggle('pop', perfect && state.perfectShown !== date && !!state.anim);
+  state.perfectShown = perfect ? date : null;
+
+  // Série globale, bien visible
+  const n = state.overall.current;
+  $('#streak-count').textContent = n;
+  $('#streak-label').textContent = n > 1 ? "jours parfaits d'affilée" : "jour parfait d'affilée";
+  $('#streak-pill').classList.toggle('cold', n === 0);
+  const next = MILESTONES.find((m) => m.days > n);
+  $('#streak-pill').title = next ? `Prochain badge à ${next.days} jours` : 'Tous les badges obtenus !';
+
+  // Citation du jour (change chaque jour, 30 en rotation)
+  const q = quoteOfDay(date);
+  $('#quote-text').textContent = `« ${q.text} »`;
+  $('#quote-author').textContent = `— ${q.author}`;
 
   const list = state.habits.filter((h) => isScheduled(h, date));
   const doneCount = list.filter((h) => (state.counts.get(h.id) || 0) >= targetOf(h)).length;
@@ -101,7 +136,9 @@ function habitItem(h) {
 
   const action = done ? 'Annuler' : target > 1 ? 'Ajouter 1 à' : 'Valider';
   const burst = justDone ? `<span class="burst" aria-hidden="true">${Array.from({ length: 8 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</span>` : '';
-  const plusOne = increased && !done ? '<span class="plus-one" aria-hidden="true">+1</span>' : '';
+  let plusOne = '';
+  if (justDone && anim.points) plusOne = `<span class="plus-one pts-float" aria-hidden="true">+${anim.points} pts</span>`;
+  else if (increased && !done) plusOne = '<span class="plus-one" aria-hidden="true">+1</span>';
 
   return `
     <li class="${cls}" data-id="${esc(h.id)}">
@@ -140,13 +177,22 @@ async function setCount(habit, next) {
   const target = targetOf(habit);
   const prev = Math.min(state.counts.get(habit.id) || 0, target);
   next = Math.max(0, Math.min(target, next));
-  await db.setEntry(habit.id, state.date, next);
   const completed = next >= target && prev < target;
+  // Les points sont fixés au moment où l'habitude est terminée : décocher puis recocher ne les cumule pas.
+  const points = next >= target ? (completed ? pointsFor(state.date, state.today) : (await entryPoints(habit.id, state.date))) : 0;
+  await db.setEntry(habit.id, state.date, next, points);
   if (completed) haptic([14, 60, 22]); // petite double vibration « réussite »
   else if (next > prev) haptic(8);
-  state.anim = { id: habit.id, prevCount: prev, completed };
+  state.anim = { id: habit.id, prevCount: prev, completed, points: completed ? points : 0 };
   await renderToday();
+  if (completed && points) toast(`+${points} points${points === 5 ? ' (rattrapage)' : ''}`);
   if (state.date === state.today) scheduleReminders();
+  await checkMilestones();
+}
+
+async function entryPoints(habitId, date) {
+  const all = await db.getEntriesByDate(date);
+  return all.find((e) => e.habitId === habitId)?.points ?? 0;
 }
 
 async function onListClick(e) {
@@ -219,6 +265,112 @@ async function renderStats() {
   }).join('');
 }
 
+// ---------- Vue Profil ----------
+async function renderProfile() {
+  const entries = await refreshOverall();
+  const { current, longest, perfectDays } = state.overall;
+  $('#pf-points').textContent = totalPoints(state.habits, entries).toLocaleString('fr-FR');
+  $('#pf-streak').textContent = current;
+  $('#pf-best').textContent = longest;
+  $('#pf-perfect').textContent = perfectDays;
+
+  const earned = new Map(state.settings.badges.map((b) => [b.days, b]));
+  $('#badge-count').textContent = `${earned.size} / ${MILESTONES.length}`;
+  $('#badges').innerHTML = MILESTONES.map((m) => {
+    const b = earned.get(m.days);
+    const sub = b
+      ? `Obtenu le ${fmtDay.format(fromKey(b.earnedAt))}`
+      : `${Math.min(current, m.days)} / ${m.days} jours`;
+    const progress = b ? 100 : Math.round((Math.min(current, m.days) / m.days) * 100);
+    return `
+      <div class="badge ${b ? 'earned' : 'locked'}" title="${esc(m.text)}">
+        <div class="badge-icon" style="--p:${progress}"><span>${m.icon}</span></div>
+        <b>${esc(m.name)}</b>
+        <small>${esc(sub)}</small>
+      </div>`;
+  }).join('');
+}
+
+// ---------- Paliers de série : badge + célébration ----------
+const celebrateDlg = $('#celebrate');
+const summaryDlg = $('#summary');
+let celebrationQueue = [];
+
+async function checkMilestones({ silent = false } = {}) {
+  const fresh = newMilestones(state.overall.current, state.settings.badges);
+  if (!fresh.length) return;
+  const earnedAt = state.today;
+  state.settings.badges = [...state.settings.badges, ...fresh.map((m) => ({ days: m.days, earnedAt }))];
+  await db.setSetting('badges', state.settings.badges);
+  if (silent) return;
+  // Plusieurs paliers d'un coup (import d'un historique) : on fête le plus élevé
+  celebrationQueue.push(fresh[fresh.length - 1]);
+  if (!celebrateDlg.open) showNextCelebration();
+}
+
+function showNextCelebration() {
+  const m = celebrationQueue.shift();
+  if (!m) { maybeShowSummary(); return; }
+  if (sheet.open) sheet.close();
+  $('#cel-icon').textContent = m.icon;
+  $('#cel-title').textContent = m.name;
+  $('#cel-text').textContent = `${m.text} ! Votre badge vous attend dans votre profil.`;
+  launchConfetti();
+  celebrateDlg.showModal();
+  haptic([30, 60, 30, 60, 120]);
+}
+
+function launchConfetti() {
+  const box = $('#confetti');
+  if (reducedMotion()) { box.innerHTML = ''; return; }
+  const colors = ['#4caf85', '#7cc0ea', '#4a8fc8', '#f6c453', '#a9dcc3', '#f29e7d'];
+  box.innerHTML = Array.from({ length: 70 }, () => {
+    const x = Math.random() * 100;
+    const drift = (Math.random() - 0.5) * 160;
+    const delay = Math.random() * 0.6;
+    const dur = 1.8 + Math.random() * 1.4;
+    const rot = Math.round(Math.random() * 720 - 360);
+    const c = colors[Math.floor(Math.random() * colors.length)];
+    const round = Math.random() < 0.3 ? 'border-radius:50%;' : '';
+    return `<i style="left:${x}%;--drift:${drift}px;--rot:${rot}deg;background:${c};${round}animation-delay:${delay}s;animation-duration:${dur}s"></i>`;
+  }).join('');
+}
+
+// ---------- Bilan hebdomadaire ----------
+async function maybeShowSummary() {
+  if (celebrateDlg.open || summaryDlg.open || sheet.open) return;
+  const sunday = lastSummarySunday();
+  if (state.settings.lastSummary && state.settings.lastSummary >= sunday) return;
+  const entries = await db.getAllEntries();
+  const sum = weekSummary(state.habits, entries, addDays(sunday, -6), sunday);
+  if (!sum.scheduled) return; // aucune habitude prévue cette semaine-là : rien à résumer
+  state.settings.lastSummary = sunday;
+  await db.setSetting('lastSummary', sunday);
+  showSummary(sum, 'Bilan de la semaine');
+}
+
+async function showCurrentWeekSummary() {
+  const today = state.today;
+  const monday = addDays(today, -((fromKey(today).getDay() + 6) % 7));
+  const sum = weekSummary(state.habits, await db.getAllEntries(), monday, today);
+  showSummary(sum, monday === today ? 'Semaine en cours (1er jour)' : 'Semaine en cours');
+}
+
+function showSummary(sum, kicker) {
+  const from = fromKey(sum.mondayKey);
+  const to = fromKey(sum.endKey);
+  $('#sum-kicker').textContent = kicker;
+  $('#sum-title').textContent = `Du ${fmtDay.format(from)} au ${fmtDay.format(to)}`;
+  $('#sum-completed').textContent = `${sum.completed}`;
+  $('#sum-rate').textContent = `${sum.rate} %`;
+  $('#sum-best').textContent = `${sum.bestRun} j`;
+  $('#sum-points').textContent = `${sum.points}`;
+  $('#sum-top').textContent = sum.top ? `🏆 Habitude la plus régulière : ${sum.top.name} (${sum.top.n} fois)` : '';
+  $('#sum-top').hidden = !sum.top;
+  $('#sum-message').textContent = sum.message;
+  summaryDlg.showModal();
+}
+
 // ---------- Vue Réglages ----------
 async function renderSettings() {
   const vibrate = 'vibrate' in navigator;
@@ -273,7 +425,10 @@ async function importData(file) {
     if (!ok) throw new Error('format');
     if (!confirm(`Importer ${habits.length} habitude(s) et ${entries.length} jour(s) ? Les données actuelles seront remplacées.`)) return;
     await db.replaceAll(habits, entries);
+    await resetGamification();
     await loadHabits();
+    await refreshOverall();
+    await checkMilestones({ silent: true }); // badges recalculés d'après l'historique importé
     await renderSettings();
     scheduleReminders();
     toast('Sauvegarde importée');
@@ -282,9 +437,17 @@ async function importData(file) {
   }
 }
 
+async function resetGamification() {
+  state.settings.badges = [];
+  state.settings.lastSummary = null;
+  await db.setSetting('badges', []);
+  await db.setSetting('lastSummary', null);
+}
+
 async function resetAll() {
   if (!confirm('Effacer toutes les habitudes et tout l’historique ? Cette action est définitive.')) return;
   await db.replaceAll([], []);
+  await resetGamification();
   await loadHabits();
   await renderSettings();
   scheduleReminders();
@@ -295,6 +458,7 @@ async function resetAll() {
 function renderView(view) {
   if (view === 'today') return renderToday();
   if (view === 'stats') return renderStats();
+  if (view === 'profile') return renderProfile();
   return renderSettings();
 }
 
@@ -490,6 +654,24 @@ async function scheduleReminders() {
   }
 }
 
+// Dimanche 18 h : bilan de la semaine (si l'app est ouverte), avec notification si autorisée
+let summaryTimer;
+function scheduleWeeklySummary() {
+  clearTimeout(summaryTimer);
+  const now = new Date();
+  if (now.getDay() !== 0 || now.getHours() >= 18) return;
+  const at = new Date(now);
+  at.setHours(18, 0, 0, 0);
+  summaryTimer = setTimeout(async () => {
+    await maybeShowSummary();
+    if ('Notification' in window && Notification.permission === 'granted' && document.hidden) {
+      const reg = await navigator.serviceWorker?.getRegistration();
+      const opts = { body: 'Votre bilan de la semaine est prêt. Venez voir vos progrès !', icon: 'icons/icon-192.png', tag: 'weekly-summary' };
+      if (reg) reg.showNotification('Bilan de la semaine 📊', opts); else new Notification('Bilan de la semaine 📊', opts);
+    }
+  }, at - now);
+}
+
 async function notify(habitId) {
   const h = state.habits.find((x) => x.id === habitId);
   if (!h) return;
@@ -522,7 +704,9 @@ async function refresh() {
 }
 
 function checkDayChange() {
-  if (todayKey() !== state.today) refresh();
+  if (todayKey() !== state.today) refresh().then(() => checkMilestones());
+  scheduleWeeklySummary();
+  maybeShowSummary();
 }
 
 // ---------- Démarrage ----------
@@ -551,6 +735,12 @@ async function init() {
   $('#next-day').addEventListener('click', () => goToDate(addDays(state.date, 1)));
   $('#back-today').addEventListener('click', () => goToDate(state.today));
   $('#add-btn').addEventListener('click', () => openForm());
+  $('#streak-pill').addEventListener('click', () => setView('profile'));
+  $('#summary-btn').addEventListener('click', showCurrentWeekSummary);
+  $('#cel-close').addEventListener('click', () => celebrateDlg.close());
+  celebrateDlg.addEventListener('close', () => { $('#confetti').innerHTML = ''; setTimeout(showNextCelebration, 250); });
+  $('#sum-close').addEventListener('click', () => summaryDlg.close());
+  summaryDlg.addEventListener('click', (e) => { if (e.target === summaryDlg) summaryDlg.close(); });
   document.querySelectorAll('.tab').forEach((t) => t.addEventListener('click', () => setView(t.dataset.view)));
 
   form.addEventListener('submit', onSubmit);
@@ -592,7 +782,7 @@ async function init() {
 
   // Flèches du clavier pour changer de jour (sur ordinateur)
   document.addEventListener('keydown', (e) => {
-    if (sheet.open || state.view !== 'today' || e.target.matches('input, textarea')) return;
+    if (sheet.open || celebrateDlg.open || summaryDlg.open || state.view !== 'today' || e.target.matches('input, textarea')) return;
     if (e.key === 'ArrowLeft') goToDate(addDays(state.date, -1));
     if (e.key === 'ArrowRight') goToDate(addDays(state.date, 1));
   });
@@ -603,6 +793,9 @@ async function init() {
   await loadHabits();
   await showView('today');
   scheduleReminders();
+  scheduleWeeklySummary();
+  await checkMilestones();
+  if (!celebrateDlg.open) maybeShowSummary();
 
   if ('serviceWorker' in navigator) {
     // Une nouvelle version vient de prendre le relais : on recharge une fois pour l'utiliser.

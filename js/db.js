@@ -1,6 +1,6 @@
 // Accès IndexedDB : trois magasins
 //  - habits  : { id, name, description, target, targetCount, frequency, days, reminder, createdAt }
-//  - entries : { habitId, date: 'AAAA-MM-JJ', count }  (clé composée [habitId, date])
+//  - entries : { habitId, date: 'AAAA-MM-JJ', count, points }  (clé composée [habitId, date])
 //  - settings : { key, value }  (préférences, depuis la version 2)
 
 const DB_NAME = 'habitudes';
@@ -72,9 +72,10 @@ export const db = {
   getEntriesByDate: (date) => run('entries', 'readonly', (s) => s.index('byDate').getAll(date)),
   getAllEntries: () => run('entries', 'readonly', (s) => s.getAll()),
 
-  // count = 0 supprime l'entrée (pas de ligne inutile en base)
-  setEntry: (habitId, date, count) =>
-    run('entries', 'readwrite', (s) => (count > 0 ? s.put({ habitId, date, count }) : s.delete([habitId, date]))),
+  // count = 0 supprime l'entrée (pas de ligne inutile en base).
+  // points : points gagnés quand l'habitude est terminée (fixés au moment de la validation).
+  setEntry: (habitId, date, count, points = 0) =>
+    run('entries', 'readwrite', (s) => (count > 0 ? s.put({ habitId, date, count, points }) : s.delete([habitId, date]))),
 
   async getSettings() {
     const rows = await run('settings', 'readonly', (s) => s.getAll());

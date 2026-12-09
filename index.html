@@ -26,13 +26,17 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
           </button>
           <div class="date-block">
-            <h1 id="date-label">Aujourd'hui</h1>
+            <h1><span id="date-label">Aujourd'hui</span><span id="date-fire" class="date-fire" hidden title="Journée parfaite : toutes les habitudes terminées">🔥</span></h1>
             <p id="date-sub"></p>
           </div>
           <button id="next-day" class="icon-btn" aria-label="Jour suivant">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
           </button>
         </div>
+        <button id="streak-pill" class="streak-pill" aria-label="Voir le profil">
+          <span class="flame" aria-hidden="true">🔥</span>
+          <span class="streak-text"><b id="streak-count">0</b> <span id="streak-label">jour parfait d'affilée</span></span>
+        </button>
         <div class="day-progress">
           <div class="bar"><span id="progress-fill"></span></div>
           <span id="progress-text">0 / 0</span>
@@ -46,6 +50,10 @@
         </div>
         <div id="today-content" class="today-content">
           <ul id="habit-list" class="habit-list" aria-live="polite"></ul>
+          <figure id="quote" class="quote">
+            <blockquote id="quote-text"></blockquote>
+            <figcaption id="quote-author"></figcaption>
+          </figure>
           <p id="swipe-hint" class="swipe-hint" hidden>Glissez vers la droite pour valider, vers la gauche pour modifier.</p>
           <div id="empty-today" class="empty" hidden>
             <div class="empty-art" aria-hidden="true">🌱</div>
@@ -67,6 +75,38 @@
         <div class="empty-art" aria-hidden="true">📊</div>
         <p class="empty-title">Pas encore de données</p>
         <p class="empty-text">Ajoutez une habitude pour voir vos statistiques ici.</p>
+      </div>
+    </section>
+
+    <!-- ========== Vue : Profil ========== -->
+    <section id="view-profile" class="view" hidden aria-labelledby="profile-title">
+      <header class="topbar topbar-plain">
+        <h1 id="profile-title">Profil</h1>
+        <p class="topbar-sub">Points, séries et badges</p>
+      </header>
+      <div class="profile">
+        <div class="score-card">
+          <div class="score">
+            <span class="score-label">Total de points</span>
+            <b id="pf-points">0</b>
+          </div>
+          <div class="score-grid">
+            <div><b id="pf-streak">0</b><span>Série actuelle</span></div>
+            <div><b id="pf-best">0</b><span>Meilleure série</span></div>
+            <div><b id="pf-perfect">0</b><span>Jours parfaits</span></div>
+          </div>
+        </div>
+
+        <h2 class="group-title">Badges <span id="badge-count" class="group-count"></span></h2>
+        <div id="badges" class="badges"></div>
+
+        <h2 class="group-title">Gagner des points</h2>
+        <div class="group">
+          <div class="row"><span class="row-text"><b>Habitude terminée le jour même</b><small>Une journée parfaite fait grandir votre série 🔥</small></span><span class="pts">+10</span></div>
+          <div class="row"><span class="row-text"><b>Rattrapage de la veille</b><small>Habitude d'hier validée aujourd'hui</small></span><span class="pts">+5</span></div>
+        </div>
+
+        <button id="summary-btn" class="primary-btn">Voir le bilan de la semaine</button>
       </div>
     </section>
 
@@ -135,6 +175,10 @@
         <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg></span>
         <span>Stats</span>
       </button>
+      <button class="tab" data-view="profile">
+        <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></span>
+        <span>Profil</span>
+      </button>
       <button class="tab" data-view="settings">
         <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
         <span>Réglages</span>
@@ -201,6 +245,36 @@
 
       <button type="button" id="delete-btn" class="danger-btn" hidden>Supprimer cette habitude</button>
     </form>
+  </dialog>
+
+  <!-- ========== Célébration d'un palier ========== -->
+  <dialog id="celebrate" class="celebrate" aria-labelledby="cel-title">
+    <div id="confetti" class="confetti" aria-hidden="true"></div>
+    <div class="cel-card">
+      <div class="medal"><span id="cel-icon">🌱</span></div>
+      <p class="cel-kicker">Nouveau badge débloqué</p>
+      <h2 id="cel-title">Première semaine</h2>
+      <p id="cel-text" class="cel-text"></p>
+      <button id="cel-close" class="primary-btn">Continuer</button>
+    </div>
+  </dialog>
+
+  <!-- ========== Bilan hebdomadaire ========== -->
+  <dialog id="summary" class="sheet" aria-labelledby="sum-title">
+    <div class="summary">
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <p class="sum-kicker" id="sum-kicker">Bilan de la semaine</p>
+      <h2 id="sum-title"></h2>
+      <div class="sum-grid">
+        <div><b id="sum-completed">0</b><span>Habitudes accomplies</span></div>
+        <div><b id="sum-rate">0 %</b><span>Taux de réussite</span></div>
+        <div><b id="sum-best">0</b><span>Meilleure série de la semaine</span></div>
+        <div><b id="sum-points">0</b><span>Points gagnés</span></div>
+      </div>
+      <p id="sum-top" class="sum-top"></p>
+      <p id="sum-message" class="sum-message"></p>
+      <button id="sum-close" class="primary-btn">C'est parti pour la semaine !</button>
+    </div>
   </dialog>
 
   <div id="toast" class="toast" role="status" hidden></div>
