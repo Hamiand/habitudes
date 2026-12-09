@@ -1,10 +1,14 @@
 import { db } from './db.js';
 import { todayKey, addDays, fromKey, isScheduled, describeFrequency } from './dates.js';
 import { computeStats, targetOf } from './stats.js';
+import { enableSwipe, enablePullToRefresh } from './gestures.js';
+
+const APP_VERSION = '1.1';
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 const fmtLong = new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' });
 const fmtDay = new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'long' });
@@ -12,6 +16,7 @@ const fmtWeekday = new Intl.DateTimeFormat('fr-FR', { weekday: 'long' });
 const fmtShort = new Intl.DateTimeFormat('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' });
 
 const RING = 2 * Math.PI * 19; // circonférence de l'anneau de progression
+const VIEWS = ['today', 'stats', 'settings']; // ordre des onglets (sens des glissements)
 
 const state = {
   view: 'today',
@@ -19,14 +24,23 @@ const state = {
   today: todayKey(),
   habits: [],
   counts: new Map(), // habitId -> nombre, pour state.date
+  settings: { haptics: true },
   editing: null,
-  lastCompleted: null,
+  anim: null, // { id, prevCount, completed } : animation à jouer au prochain rendu
+  installPrompt: null,
 };
+
+// ---------- Retour haptique ----------
+function haptic(pattern = 12) {
+  if (state.settings.haptics && 'vibrate' in navigator) {
+    try { navigator.vibrate(pattern); } catch { /* ignoré */ }
+  }
+}
 
 // ---------- Données ----------
 async function loadHabits() {
   const habits = await db.getHabits();
-  state.habits = habits.sort((a, b) => (a.order ?? a.createdAtTs) - (b.order ?? b.createdAtTs));
+  state.habits = habits.sort((a, b) => (a.order ?? a.createdAtTs ?? 0) - (b.order ?? b.createdAtTs ?? 0));
 }
 
 // ---------- Vue Aujourd'hui ----------
@@ -35,7 +49,6 @@ async function renderToday() {
   const entries = await db.getEntriesByDate(date);
   state.counts = new Map(entries.map((e) => [e.habitId, e.count]));
 
-  // En-tête
   const d = fromKey(date);
   let label;
   if (date === today) label = "Aujourd'hui";
@@ -52,8 +65,22 @@ async function renderToday() {
   $('#progress-fill').style.width = list.length ? `${(doneCount / list.length) * 100}%` : '0';
 
   $('#empty-today').hidden = list.length > 0;
-  $('#habit-list').innerHTML = list.map(habitItem).join('');
-  state.lastCompleted = null;
+  $('#swipe-hint').hidden = list.length === 0;
+  const ul = $('#habit-list');
+  ul.innerHTML = list.map(habitItem).join('');
+
+  // Micro-animation : l'anneau repart de sa valeur précédente vers la nouvelle
+  const anim = state.anim;
+  state.anim = null;
+  if (anim && !reducedMotion()) {
+    const h = list.find((x) => x.id === anim.id);
+    const prog = ul.querySelector(`[data-id="${CSS.escape(anim.id)}"] .prog`);
+    if (h && prog) {
+      prog.style.strokeDashoffset = RING * (1 - Math.min(anim.prevCount, targetOf(h)) / targetOf(h));
+      prog.getBoundingClientRect();
+      requestAnimationFrame(() => { prog.style.strokeDashoffset = ''; });
+    }
+  }
 }
 
 function habitItem(h) {
@@ -61,54 +88,91 @@ function habitItem(h) {
   const c = Math.min(state.counts.get(h.id) || 0, target);
   const done = c >= target;
   const p = c / target;
-  const cls = ['habit', done && 'done', state.lastCompleted === h.id && 'pop'].filter(Boolean).join(' ');
+  const anim = state.anim && state.anim.id === h.id ? state.anim : null;
+  const increased = anim && c > anim.prevCount;
+  const justDone = anim && anim.completed && done;
+
+  const cls = ['habit-item', done && 'done', justDone && 'pop', increased && 'bumped'].filter(Boolean).join(' ');
   const meta = [];
   if (h.target) meta.push(`<span>${esc(h.target)}</span>`);
-  if (target > 1) meta.push(`<span>${c} / ${target}</span>`);
+  if (target > 1) meta.push(`<span class="${increased ? 'bump' : ''}">${c} / ${target}</span>`);
   else if (!h.target) meta.push(`<span>${done ? 'Fait' : 'À faire'}</span>`);
   if (h.reminder) meta.push(`<span class="bell">${esc(h.reminder)}</span>`);
 
   const action = done ? 'Annuler' : target > 1 ? 'Ajouter 1 à' : 'Valider';
+  const burst = justDone ? `<span class="burst" aria-hidden="true">${Array.from({ length: 8 }, (_, i) => `<i style="--i:${i}"></i>`).join('')}</span>` : '';
+  const plusOne = increased && !done ? '<span class="plus-one" aria-hidden="true">+1</span>' : '';
+
   return `
     <li class="${cls}" data-id="${esc(h.id)}">
-      <button class="check" data-action="tap" aria-label="${action} « ${esc(h.name)} »" aria-pressed="${done}">
-        <svg viewBox="0 0 44 44" aria-hidden="true">
-          <circle class="track" cx="22" cy="22" r="19"/>
-          <circle class="prog" cx="22" cy="22" r="19" stroke-dasharray="${RING}" stroke-dashoffset="${RING * (1 - p)}"/>
-          <path class="tick" d="M14 22.5l5.5 5.5L30.5 17"/>
-        </svg>
-        ${target > 1 && !done ? `<span class="count">${c}</span>` : ''}
-      </button>
-      <div class="habit-body" data-action="edit" role="button" tabindex="0" aria-label="Modifier « ${esc(h.name)} »">
-        <div class="habit-name">${esc(h.name)}</div>
-        <div class="habit-meta">${meta.join('')}</div>
+      <div class="swipe-done" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg><span>Terminé</span>
       </div>
-      ${target > 1 && c > 0 ? `<button class="minus" data-action="minus" aria-label="Retirer 1 à « ${esc(h.name)} »">−</button>` : ''}
+      <div class="swipe-actions">
+        <button data-action="edit" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M14 6l4 4"/></svg>Modifier
+        </button>
+        <button data-action="delete" class="del" tabindex="-1">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>Supprimer
+        </button>
+      </div>
+      <div class="habit">
+        <button class="check" data-action="tap" aria-label="${action} « ${esc(h.name)} »" aria-pressed="${done}">
+          <svg viewBox="0 0 44 44" aria-hidden="true">
+            <circle class="track" cx="22" cy="22" r="19"/>
+            <circle class="prog" cx="22" cy="22" r="19" stroke-dasharray="${RING}" stroke-dashoffset="${RING * (1 - p)}"/>
+            <path class="tick" d="M14 22.5l5.5 5.5L30.5 17"/>
+          </svg>
+          ${target > 1 && !done ? `<span class="count${increased ? ' bump' : ''}">${c}</span>` : ''}
+          ${burst}
+        </button>
+        ${plusOne}
+        <div class="habit-body" data-action="edit" role="button" tabindex="0" aria-label="Modifier « ${esc(h.name)} »">
+          <div class="habit-name">${esc(h.name)}</div>
+          <div class="habit-meta">${meta.join('')}</div>
+        </div>
+        ${target > 1 && c > 0 ? `<button class="minus" data-action="minus" aria-label="Retirer 1 à « ${esc(h.name)} »">−</button>` : ''}
+      </div>
     </li>`;
+}
+
+async function setCount(habit, next) {
+  const target = targetOf(habit);
+  const prev = Math.min(state.counts.get(habit.id) || 0, target);
+  next = Math.max(0, Math.min(target, next));
+  await db.setEntry(habit.id, state.date, next);
+  const completed = next >= target && prev < target;
+  if (completed) haptic([14, 60, 22]); // petite double vibration « réussite »
+  else if (next > prev) haptic(8);
+  state.anim = { id: habit.id, prevCount: prev, completed };
+  await renderToday();
+  if (state.date === state.today) scheduleReminders();
 }
 
 async function onListClick(e) {
   const el = e.target.closest('[data-action]');
   if (!el) return;
-  const id = el.closest('.habit').dataset.id;
+  const id = el.closest('.habit-item').dataset.id;
   const habit = state.habits.find((h) => h.id === id);
   if (!habit) return;
 
-  if (el.dataset.action === 'edit') return openForm(habit);
-
-  const target = targetOf(habit);
-  const c = state.counts.get(id) || 0;
-  let next;
-  if (el.dataset.action === 'minus') next = Math.max(0, c - 1);
-  else next = c >= target ? 0 : c + 1;
-
-  await db.setEntry(id, state.date, next);
-  if (next >= target && c < target) {
-    navigator.vibrate?.(12);
-    state.lastCompleted = id;
+  switch (el.dataset.action) {
+    case 'edit': return openForm(habit);
+    case 'delete': return deleteHabit(habit, el.closest('.habit-item'));
+    case 'minus': return setCount(habit, (state.counts.get(id) || 0) - 1);
+    default: {
+      const c = state.counts.get(id) || 0;
+      return setCount(habit, c >= targetOf(habit) ? 0 : c + 1);
+    }
   }
-  await renderToday();
-  if (state.date === state.today) scheduleReminders();
+}
+
+// Balayage vers la droite : valide entièrement l'habitude
+async function completeFromSwipe(id) {
+  const habit = state.habits.find((h) => h.id === id);
+  if (!habit) return;
+  await new Promise((r) => setTimeout(r, 220)); // laisse la ligne revenir en place
+  await setCount(habit, targetOf(habit));
 }
 
 // ---------- Vue Stats ----------
@@ -124,7 +188,7 @@ async function renderStats() {
   $('#empty-stats').hidden = state.habits.length > 0;
   $('#stats-list').innerHTML = state.habits.map((h) => {
     const s = computeStats(h, byHabit.get(h.id) || new Map(), today);
-    const lead = (fromKey(s.heatmap[0].key).getDay() + 6) % 7; // décalage pour commencer la grille un lundi
+    const lead = (fromKey(s.heatmap[0].key).getDay() + 6) % 7; // la grille commence un lundi
     const labels = { done: 'Terminé', partial: 'Partiel', missed: 'Manqué', off: 'Non prévu', none: '—', pending: 'En cours' };
     const cells = [
       ...Array.from({ length: lead }, () => '<div class="cell blank"></div>'),
@@ -155,11 +219,88 @@ async function renderStats() {
   }).join('');
 }
 
-// ---------- Navigation ----------
-function setView(view) {
+// ---------- Vue Réglages ----------
+async function renderSettings() {
+  const vibrate = 'vibrate' in navigator;
+  const sw = $('#set-haptics');
+  sw.checked = vibrate && state.settings.haptics;
+  sw.disabled = !vibrate;
+  $('#haptics-status').textContent = vibrate
+    ? 'Petite vibration quand vous validez une habitude'
+    : "Non prises en charge par ce navigateur (iPhone notamment)";
+
+  let status = 'Non prises en charge par ce navigateur';
+  if ('Notification' in window) {
+    status = { granted: 'Notifications activées', denied: 'Bloquées : autorisez-les dans les réglages du navigateur', default: 'Autorisez les notifications pour recevoir vos rappels' }[Notification.permission];
+  }
+  $('#notif-status').textContent = status;
+  $('#notif-btn').hidden = !('Notification' in window) || Notification.permission !== 'default';
+  $('#install-btn').hidden = !state.installPrompt;
+
+  const entries = await db.getAllEntries();
+  const n = state.habits.length;
+  $('#app-info').textContent = `Version ${APP_VERSION} · ${n} habitude${n > 1 ? 's' : ''} · ${entries.length} jour${entries.length > 1 ? 's' : ''} enregistré${entries.length > 1 ? 's' : ''}`;
+}
+
+async function exportData() {
+  const data = {
+    app: 'habitudes',
+    format: 1,
+    exportedAt: new Date().toISOString(),
+    habits: await db.getHabits(),
+    entries: await db.getAllEntries(),
+  };
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `habitudes-${todayKey()}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast('Sauvegarde exportée');
+}
+
+async function importData(file) {
+  try {
+    const data = JSON.parse(await file.text());
+    const habits = Array.isArray(data.habits) ? data.habits : null;
+    const entries = Array.isArray(data.entries) ? data.entries : null;
+    const ok = habits && entries
+      && habits.every((h) => h && typeof h.id === 'string' && typeof h.name === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(h.createdAt))
+      && entries.every((e) => e && typeof e.habitId === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(e.date) && Number.isFinite(e.count));
+    if (!ok) throw new Error('format');
+    if (!confirm(`Importer ${habits.length} habitude(s) et ${entries.length} jour(s) ? Les données actuelles seront remplacées.`)) return;
+    await db.replaceAll(habits, entries);
+    await loadHabits();
+    await renderSettings();
+    scheduleReminders();
+    toast('Sauvegarde importée');
+  } catch {
+    toast("Fichier invalide : ce n'est pas une sauvegarde Habitudes");
+  }
+}
+
+async function resetAll() {
+  if (!confirm('Effacer toutes les habitudes et tout l’historique ? Cette action est définitive.')) return;
+  await db.replaceAll([], []);
+  await loadHabits();
+  await renderSettings();
+  scheduleReminders();
+  toast('Toutes les données ont été effacées');
+}
+
+// ---------- Navigation entre les pages ----------
+function renderView(view) {
+  if (view === 'today') return renderToday();
+  if (view === 'stats') return renderStats();
+  return renderSettings();
+}
+
+async function showView(view) {
   state.view = view;
-  $('#view-today').hidden = view !== 'today';
-  $('#view-stats').hidden = view !== 'stats';
+  for (const v of VIEWS) $(`#view-${v}`).hidden = v !== view;
   $('#add-btn').hidden = view !== 'today';
   document.querySelectorAll('.tab').forEach((t) => {
     const active = t.dataset.view === view;
@@ -167,13 +308,45 @@ function setView(view) {
     if (active) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current');
   });
   window.scrollTo(0, 0);
-  return view === 'today' ? renderToday() : renderStats();
+  await renderView(view);
 }
 
-function goToDate(key) {
-  if (key > state.today) return;
+// Glisse vers la gauche pour avancer (onglet à droite), vers la droite pour revenir.
+async function setView(view) {
+  if (view === state.view) {
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+  swipe?.close();
+  const dir = VIEWS.indexOf(view) > VIEWS.indexOf(state.view) ? 'forward' : 'back';
+  haptic(5);
+
+  if (document.startViewTransition && !reducedMotion()) {
+    document.documentElement.dataset.dir = dir;
+    const t = document.startViewTransition(() => showView(view));
+    await t.finished.catch(() => {});
+    delete document.documentElement.dataset.dir;
+  } else {
+    await showView(view);
+    slideIn($(`#view-${view} .topbar`).parentElement, dir);
+  }
+}
+
+// Animation de repli (navigateurs sans View Transitions) et changement de jour
+function slideIn(el, dir) {
+  if (reducedMotion()) return;
+  el.classList.remove('slide-forward', 'slide-back');
+  void el.offsetWidth;
+  el.classList.add(dir === 'forward' ? 'slide-forward' : 'slide-back');
+}
+
+async function goToDate(key) {
+  if (key > state.today || key === state.date) return;
+  const dir = key > state.date ? 'forward' : 'back';
+  swipe?.close();
   state.date = key;
-  renderToday();
+  await renderToday();
+  slideIn($('#today-content'), dir);
 }
 
 // ---------- Formulaire ----------
@@ -181,6 +354,7 @@ const sheet = $('#habit-sheet');
 const form = $('#habit-form');
 
 function openForm(habit = null) {
+  swipe?.close();
   state.editing = habit;
   form.reset();
   $('#form-error').hidden = true;
@@ -209,6 +383,7 @@ function showError(msg) {
   const el = $('#form-error');
   el.textContent = msg;
   el.hidden = false;
+  haptic([10, 40, 10]);
 }
 
 async function onSubmit(e) {
@@ -240,21 +415,31 @@ async function onSubmit(e) {
   await db.putHabit(habit);
   sheet.close();
   await loadHabits();
-  await (state.view === 'today' ? renderToday() : renderStats());
+  await renderView(state.view);
   toast(prev ? 'Habitude mise à jour' : 'Habitude ajoutée');
 
   if (habit.reminder) await ensureNotificationPermission();
   scheduleReminders();
 }
 
-async function onDelete() {
-  const habit = state.editing;
-  if (!habit) return;
-  if (!confirm(`Supprimer « ${habit.name} » et tout son historique ?`)) return;
+async function deleteHabit(habit, li = null) {
+  if (!confirm(`Supprimer « ${habit.name} » et tout son historique ?`)) {
+    swipe?.close();
+    return;
+  }
+  if (sheet.open) sheet.close();
+  if (li && !reducedMotion()) {
+    // La ligne glisse hors de l'écran puis se replie
+    li.style.height = `${li.offsetHeight}px`;
+    li.classList.add('removing');
+    void li.offsetWidth;
+    li.style.height = '0px';
+    await new Promise((r) => setTimeout(r, 320));
+  }
   await db.deleteHabit(habit.id);
-  sheet.close();
+  haptic(10);
   await loadHabits();
-  await (state.view === 'today' ? renderToday() : renderStats());
+  await renderView(state.view);
   toast('Habitude supprimée');
   scheduleReminders();
 }
@@ -324,23 +509,44 @@ async function notify(habitId) {
   else new Notification(title, options);
 }
 
-// ---------- Changement de jour (app restée ouverte après minuit) ----------
-function checkDayChange() {
+// ---------- Actualisation ----------
+async function refresh() {
   const now = todayKey();
-  if (now === state.today) return;
-  const wasOnToday = state.date === state.today;
-  state.today = now;
-  if (wasOnToday) state.date = now;
-  setView(state.view);
+  if (now !== state.today) {
+    if (state.date === state.today) state.date = now;
+    state.today = now;
+  }
+  await loadHabits();
+  await renderView(state.view);
   scheduleReminders();
 }
 
+function checkDayChange() {
+  if (todayKey() !== state.today) refresh();
+}
+
 // ---------- Démarrage ----------
+let swipe = null;
+
 async function init() {
-  $('#habit-list').addEventListener('click', onListClick);
-  $('#habit-list').addEventListener('keydown', (e) => {
+  state.settings = { ...state.settings, ...(await db.getSettings()) };
+
+  const list = $('#habit-list');
+  list.addEventListener('click', onListClick);
+  list.addEventListener('keydown', (e) => {
     if ((e.key === 'Enter' || e.key === ' ') && e.target.matches('.habit-body')) { e.preventDefault(); onListClick(e); }
   });
+  swipe = enableSwipe(list, { onComplete: completeFromSwipe, haptic });
+
+  enablePullToRefresh({
+    area: $('#view-today'),
+    content: $('#today-content'),
+    indicator: $('#ptr'),
+    onRefresh: refresh,
+    haptic,
+    canStart: () => state.view === 'today' && !sheet.open,
+  });
+
   $('#prev-day').addEventListener('click', () => goToDate(addDays(state.date, -1)));
   $('#next-day').addEventListener('click', () => goToDate(addDays(state.date, 1)));
   $('#back-today').addEventListener('click', () => goToDate(state.today));
@@ -350,9 +556,39 @@ async function init() {
   form.addEventListener('submit', onSubmit);
   form.addEventListener('change', (e) => { if (e.target.name === 'frequency') syncDaysPicker(); });
   form.querySelector('[data-close]').addEventListener('click', () => sheet.close());
-  $('#delete-btn').addEventListener('click', onDelete);
-  // Toucher le fond sombre ferme la feuille
+  $('#delete-btn').addEventListener('click', () => state.editing && deleteHabit(state.editing));
   sheet.addEventListener('click', (e) => { if (e.target === sheet) sheet.close(); });
+
+  // Réglages
+  $('#set-haptics').addEventListener('change', async (e) => {
+    state.settings.haptics = e.target.checked;
+    await db.setSetting('haptics', e.target.checked);
+    haptic(15);
+  });
+  $('#notif-btn').addEventListener('click', async () => {
+    await ensureNotificationPermission();
+    renderSettings();
+    scheduleReminders();
+  });
+  $('#export-btn').addEventListener('click', exportData);
+  $('#import-input').addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) importData(file);
+  });
+  $('#reset-btn').addEventListener('click', resetAll);
+  $('#install-btn').addEventListener('click', async () => {
+    if (!state.installPrompt) return;
+    state.installPrompt.prompt();
+    await state.installPrompt.userChoice;
+    state.installPrompt = null;
+    renderSettings();
+  });
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    state.installPrompt = e;
+    if (state.view === 'settings') renderSettings();
+  });
 
   // Flèches du clavier pour changer de jour (sur ordinateur)
   document.addEventListener('keydown', (e) => {
@@ -365,10 +601,18 @@ async function init() {
   setInterval(checkDayChange, 60_000);
 
   await loadHabits();
-  await setView('today');
+  await showView('today');
   scheduleReminders();
 
   if ('serviceWorker' in navigator) {
+    // Une nouvelle version vient de prendre le relais : on recharge une fois pour l'utiliser.
+    const hadController = !!navigator.serviceWorker.controller;
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloaded || sheet.open) return;
+      reloaded = true;
+      location.reload();
+    });
     navigator.serviceWorker.register('./sw.js').catch((err) => console.warn('Service worker non enregistré :', err));
   }
 }

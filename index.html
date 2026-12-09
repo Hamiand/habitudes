@@ -37,15 +37,22 @@
           <div class="bar"><span id="progress-fill"></span></div>
           <span id="progress-text">0 / 0</span>
         </div>
-        <button id="back-today" class="chip-btn" hidden>Revenir à aujourd'hui</button>
+        <button id="back-today" class="chip-btn" hidden><span>Revenir à aujourd'hui</span></button>
       </header>
 
-      <ul id="habit-list" class="habit-list" aria-live="polite"></ul>
-
-      <div id="empty-today" class="empty" hidden>
-        <div class="empty-art" aria-hidden="true">🌱</div>
-        <p class="empty-title">Aucune habitude pour ce jour</p>
-        <p class="empty-text">Commencez petit : une habitude simple, tenue chaque jour.</p>
+      <div class="pull-wrap">
+        <div id="ptr" class="ptr" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>
+        </div>
+        <div id="today-content" class="today-content">
+          <ul id="habit-list" class="habit-list" aria-live="polite"></ul>
+          <p id="swipe-hint" class="swipe-hint" hidden>Glissez vers la droite pour valider, vers la gauche pour modifier.</p>
+          <div id="empty-today" class="empty" hidden>
+            <div class="empty-art" aria-hidden="true">🌱</div>
+            <p class="empty-title">Aucune habitude pour ce jour</p>
+            <p class="empty-text">Commencez petit : une habitude simple, tenue chaque jour.</p>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -63,6 +70,55 @@
       </div>
     </section>
 
+    <!-- ========== Vue : Réglages ========== -->
+    <section id="view-settings" class="view" hidden aria-labelledby="settings-title">
+      <header class="topbar topbar-plain">
+        <h1 id="settings-title">Réglages</h1>
+        <p class="topbar-sub">Préférences et sauvegarde</p>
+      </header>
+      <div class="settings">
+        <h2 class="group-title">Préférences</h2>
+        <div class="group">
+          <label class="row">
+            <span class="row-text"><b>Vibrations</b><small id="haptics-status">Retour haptique quand vous validez une habitude</small></span>
+            <input type="checkbox" id="set-haptics" class="switch">
+          </label>
+          <div class="row">
+            <span class="row-text"><b>Rappels</b><small id="notif-status"></small></span>
+            <button id="notif-btn" class="row-btn" hidden>Activer</button>
+          </div>
+        </div>
+
+        <h2 class="group-title">Données</h2>
+        <div class="group">
+          <button id="export-btn" class="row row-action">
+            <span class="row-text"><b>Exporter une sauvegarde</b><small>Fichier avec vos habitudes et tout l'historique</small></span>
+            <span class="chev" aria-hidden="true">›</span>
+          </button>
+          <label class="row row-action">
+            <span class="row-text"><b>Importer une sauvegarde</b><small>Remplace les données actuelles</small></span>
+            <span class="chev" aria-hidden="true">›</span>
+            <input type="file" id="import-input" accept="application/json,.json" hidden>
+          </label>
+          <button id="reset-btn" class="row row-action danger">
+            <span class="row-text"><b>Tout effacer</b><small>Supprime les habitudes et l'historique</small></span>
+          </button>
+        </div>
+
+        <h2 class="group-title">Application</h2>
+        <div class="group">
+          <button id="install-btn" class="row row-action" hidden>
+            <span class="row-text"><b>Installer sur l'écran d'accueil</b><small>Ouvrir l'app comme une application native</small></span>
+            <span class="chev" aria-hidden="true">›</span>
+          </button>
+          <div class="row">
+            <span class="row-text"><b>Habitudes</b><small id="app-info"></small></span>
+          </div>
+        </div>
+        <p class="settings-foot">Vos données restent sur cet appareil et fonctionnent hors ligne.</p>
+      </div>
+    </section>
+
     <!-- Bouton d'ajout -->
     <button id="add-btn" class="fab" aria-label="Ajouter une habitude">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
@@ -72,12 +128,16 @@
     <!-- Barre de navigation -->
     <nav class="tabbar" aria-label="Navigation principale">
       <button class="tab active" data-view="today" aria-current="page">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>
-        <span>Habitudes</span>
+        <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg></span>
+        <span>Aujourd'hui</span>
       </button>
       <button class="tab" data-view="stats">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+        <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg></span>
         <span>Stats</span>
+      </button>
+      <button class="tab" data-view="settings">
+        <span class="tab-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+        <span>Réglages</span>
       </button>
     </nav>
   </div>

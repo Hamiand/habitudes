@@ -1,9 +1,10 @@
-// Accès IndexedDB : deux magasins
+// Accès IndexedDB : trois magasins
 //  - habits  : { id, name, description, target, targetCount, frequency, days, reminder, createdAt }
 //  - entries : { habitId, date: 'AAAA-MM-JJ', count }  (clé composée [habitId, date])
+//  - settings : { key, value }  (préférences, depuis la version 2)
 
 const DB_NAME = 'habitudes';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 let dbPromise;
 
 function openDB() {
@@ -20,8 +21,16 @@ function openDB() {
         store.createIndex('byHabit', 'habitId');
         store.createIndex('byDate', 'date');
       }
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings', { keyPath: 'key' });
+      }
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      const db = req.result;
+      // Une version plus récente de l'app (autre onglet) demande une mise à niveau : on libère la base.
+      db.onversionchange = () => { db.close(); location.reload(); };
+      resolve(db);
+    };
     req.onerror = () => reject(req.error);
   });
   return dbPromise;
@@ -66,4 +75,27 @@ export const db = {
   // count = 0 supprime l'entrée (pas de ligne inutile en base)
   setEntry: (habitId, date, count) =>
     run('entries', 'readwrite', (s) => (count > 0 ? s.put({ habitId, date, count }) : s.delete([habitId, date]))),
+
+  async getSettings() {
+    const rows = await run('settings', 'readonly', (s) => s.getAll());
+    return Object.fromEntries(rows.map((r) => [r.key, r.value]));
+  },
+  setSetting: (key, value) => run('settings', 'readwrite', (s) => s.put({ key, value })),
+
+  // Remplace toutes les habitudes et l'historique (import d'une sauvegarde, ou effacement si listes vides)
+  async replaceAll(habits, entries) {
+    const conn = await openDB();
+    return new Promise((resolve, reject) => {
+      const tx = conn.transaction(['habits', 'entries'], 'readwrite');
+      const hs = tx.objectStore('habits');
+      const es = tx.objectStore('entries');
+      hs.clear();
+      es.clear();
+      habits.forEach((h) => hs.put(h));
+      entries.forEach((e) => es.put(e));
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  },
 };
