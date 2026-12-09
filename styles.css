@@ -420,6 +420,31 @@ dialog.celebrate::backdrop { background: rgba(20, 40, 60, .55); animation: fade 
 .sum-top { margin: 14px 0 0; font-size: .9rem; font-weight: 600; }
 .sum-message { margin: 12px 0 0; padding: 14px; border-radius: 14px; background: var(--green-50); color: #2f6f52; font-weight: 600; line-height: 1.4; }
 
+/* ===== Alerte bloquante ===== */
+.app-notice {
+  position: fixed; inset: 0; z-index: 100;
+  display: grid; place-items: center;
+  padding: 24px;
+  background: rgba(20, 40, 60, .55);
+}
+.notice-card {
+  width: min(100%, 360px);
+  padding: 24px 20px 20px;
+  border-radius: 24px;
+  background: var(--surface);
+  text-align: center;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .25);
+}
+.notice-icon { font-size: 2.6rem; }
+.notice-card h2 { margin: 8px 0 6px; font-size: 1.2rem; }
+.notice-card p { margin: 0; color: var(--muted); line-height: 1.45; font-size: .95rem; }
+.notice-detail {
+  margin: 12px 0 0; padding: 10px; border-radius: 10px;
+  background: #fdecec; color: var(--danger);
+  font-size: .75rem; text-align: left; white-space: pre-wrap; word-break: break-word;
+  -webkit-user-select: text; user-select: text;
+}
+
 /* ===== État vide ===== */
 .empty { text-align: center; padding: 48px 32px; color: var(--muted); }
 .empty-art { font-size: 2.6rem; }

@@ -1,4 +1,4 @@
-import { db } from './db.js';
+import { db, onBlocked } from './db.js';
 import { todayKey, addDays, fromKey, isScheduled, describeFrequency } from './dates.js';
 import { computeStats, targetOf } from './stats.js';
 import { enableSwipe, enablePullToRefresh } from './gestures.js';
@@ -7,7 +7,40 @@ import {
   MILESTONES, newMilestones, lastSummarySunday, weekSummary, quoteOfDay,
 } from './gamification.js';
 
-const APP_VERSION = '1.2';
+const APP_VERSION = '1.2.1';
+
+// ---------- Alerte visible : jamais de plantage silencieux ----------
+function showNotice(icon, title, text, detail = '') {
+  document.querySelector('#notice-icon').textContent = icon;
+  document.querySelector('#notice-title').textContent = title;
+  document.querySelector('#notice-text').textContent = text;
+  const d = document.querySelector('#notice-detail');
+  d.textContent = detail;
+  d.hidden = !detail;
+  document.querySelector('#app-notice').hidden = false;
+}
+function hideNotice() { document.querySelector('#app-notice').hidden = true; }
+
+document.querySelector('#notice-reload').addEventListener('click', () => location.reload());
+
+onBlocked((blocked) => {
+  if (blocked) {
+    showNotice('🔄', 'Mise à jour en attente',
+      "Une ancienne version d'Habitudes est encore ouverte (application installée ou onglet Chrome). " +
+      "Fermez-la : bouton des applications récentes, puis balayez-la. L'app reprendra ici automatiquement.");
+  } else hideNotice();
+});
+
+function reportError(err) {
+  if (!err || err.name === 'AbortError') return; // transitions interrompues : sans gravité
+  console.error(err);
+  showNotice('⚠️', 'Un problème est survenu',
+    "Touchez « Recharger ». Si le problème revient, envoyez une capture d'écran de ce message.",
+    `${err.name || 'Erreur'} : ${err.message || err}\nVersion ${APP_VERSION}`);
+}
+window.addEventListener('error', (e) => reportError(e.error || new Error(e.message)));
+window.addEventListener('unhandledrejection', (e) => reportError(e.reason));
+
 
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -787,7 +820,12 @@ async function init() {
     if (e.key === 'ArrowRight') goToDate(addDays(state.date, 1));
   });
 
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) checkDayChange(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    checkDayChange();
+    // Une app installée reprise depuis l'arrière-plan ne recharge pas la page : on vérifie les mises à jour ici.
+    navigator.serviceWorker?.getRegistration().then((reg) => reg?.update()).catch(() => {});
+  });
   setInterval(checkDayChange, 60_000);
 
   await loadHabits();
@@ -810,4 +848,11 @@ async function init() {
   }
 }
 
-init();
+// Filet de sécurité : si le démarrage n'aboutit pas, on le dit au lieu de rester figé.
+const startTimer = setTimeout(() => {
+  if (document.querySelector('#app-notice').hidden) {
+    showNotice('⏳', 'Le démarrage prend du temps',
+      "Fermez les autres fenêtres d'Habitudes (applications récentes), puis touchez « Recharger ».");
+  }
+}, 10000);
+init().then(() => clearTimeout(startTimer), (err) => { clearTimeout(startTimer); reportError(err); });

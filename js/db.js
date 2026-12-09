@@ -6,6 +6,10 @@
 const DB_NAME = 'habitudes';
 const DB_VERSION = 2;
 let dbPromise;
+let blockedListener = null;
+
+// Appelé avec true quand une ancienne version ouverte ailleurs bloque la mise à niveau, puis false quand c'est débloqué.
+export function onBlocked(fn) { blockedListener = fn; }
 
 function openDB() {
   if (dbPromise) return dbPromise;
@@ -25,7 +29,9 @@ function openDB() {
         db.createObjectStore('settings', { keyPath: 'key' });
       }
     };
+    req.onblocked = () => blockedListener?.(true);
     req.onsuccess = () => {
+      blockedListener?.(false);
       const db = req.result;
       // Une version plus récente de l'app (autre onglet) demande une mise à niveau : on libère la base.
       db.onversionchange = () => { db.close(); location.reload(); };

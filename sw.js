@@ -1,6 +1,6 @@
 // Service worker : met l'application en cache pour un fonctionnement hors ligne.
 // Pensez à incrémenter VERSION à chaque modification des fichiers pour forcer la mise à jour.
-const VERSION = 'v3';
+const VERSION = 'v4';
 const CACHE = `habitudes-${VERSION}`;
 
 const ASSETS = [
@@ -37,39 +37,23 @@ self.addEventListener('activate', (event) => {
   );
 });
 
+// Tout est servi depuis le cache de CETTE version (HTML et JavaScript toujours assortis).
+// Une nouvelle version s'installe en arrière-plan, puis la page se recharge une fois pour l'utiliser.
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
 
-  // Pages : réseau d'abord, sinon la page en cache (hors ligne)
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put('./index.html', copy));
-          return res;
-        })
-        .catch(() => caches.match('./index.html'))
-    );
-    return;
-  }
-
-  // Fichiers statiques : cache d'abord, mise à jour en arrière-plan (stale-while-revalidate)
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      const network = fetch(req)
-        .then((res) => {
-          if (res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE).then((c) => c.put(req, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || network;
-    })
-  );
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    if (req.mode === 'navigate') {
+      return (await cache.match('./index.html')) || fetch(req);
+    }
+    const cached = await cache.match(req, { ignoreSearch: true });
+    if (cached) return cached;
+    const res = await fetch(req);
+    if (res.ok) cache.put(req, res.clone());
+    return res;
+  })());
 });
 
 // Toucher une notification de rappel ouvre (ou ramène au premier plan) l'application

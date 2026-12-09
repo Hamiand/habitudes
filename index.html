@@ -277,6 +277,17 @@
     </div>
   </dialog>
 
+  <!-- ========== Alerte bloquante (mise à jour en attente, erreur) ========== -->
+  <div id="app-notice" class="app-notice" role="alertdialog" aria-labelledby="notice-title" hidden>
+    <div class="notice-card">
+      <div id="notice-icon" class="notice-icon" aria-hidden="true">🔄</div>
+      <h2 id="notice-title"></h2>
+      <p id="notice-text"></p>
+      <pre id="notice-detail" class="notice-detail" hidden></pre>
+      <button id="notice-reload" class="primary-btn">Recharger</button>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" hidden></div>
 
   <script type="module" src="js/app.js"></script>
