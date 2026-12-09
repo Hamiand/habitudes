@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Habitudes</title>
+  <meta name="description" content="Suivi d'habitudes quotidiennes, utilisable hors ligne.">
+  <meta name="theme-color" content="#4a8fc8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Habitudes">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+
+    <!-- ========== Vue : Aujourd'hui ========== -->
+    <section id="view-today" class="view" aria-labelledby="date-label">
+      <header class="topbar">
+        <div class="topbar-row">
+          <button id="prev-day" class="icon-btn" aria-label="Jour précédent">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <div class="date-block">
+            <h1 id="date-label">Aujourd'hui</h1>
+            <p id="date-sub"></p>
+          </div>
+          <button id="next-day" class="icon-btn" aria-label="Jour suivant">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <div class="day-progress">
+          <div class="bar"><span id="progress-fill"></span></div>
+          <span id="progress-text">0 / 0</span>
+        </div>
+        <button id="back-today" class="chip-btn" hidden>Revenir à aujourd'hui</button>
+      </header>
+
+      <ul id="habit-list" class="habit-list" aria-live="polite"></ul>
+
+      <div id="empty-today" class="empty" hidden>
+        <div class="empty-art" aria-hidden="true">🌱</div>
+        <p class="empty-title">Aucune habitude pour ce jour</p>
+        <p class="empty-text">Commencez petit : une habitude simple, tenue chaque jour.</p>
+      </div>
+    </section>
+
+    <!-- ========== Vue : Statistiques ========== -->
+    <section id="view-stats" class="view" hidden aria-labelledby="stats-title">
+      <header class="topbar topbar-plain">
+        <h1 id="stats-title">Statistiques</h1>
+        <p class="topbar-sub">Séries, régularité et 30 derniers jours</p>
+      </header>
+      <div id="stats-list" class="stats-list"></div>
+      <div id="empty-stats" class="empty" hidden>
+        <div class="empty-art" aria-hidden="true">📊</div>
+        <p class="empty-title">Pas encore de données</p>
+        <p class="empty-text">Ajoutez une habitude pour voir vos statistiques ici.</p>
+      </div>
+    </section>
+
+    <!-- Bouton d'ajout -->
+    <button id="add-btn" class="fab" aria-label="Ajouter une habitude">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+      <span>Ajouter</span>
+    </button>
+
+    <!-- Barre de navigation -->
+    <nav class="tabbar" aria-label="Navigation principale">
+      <button class="tab active" data-view="today" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11l3 3 8-8"/><path d="M20 12v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h9"/></svg>
+        <span>Habitudes</span>
+      </button>
+      <button class="tab" data-view="stats">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+        <span>Stats</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ========== Formulaire (feuille modale) ========== -->
+  <dialog id="habit-sheet" class="sheet" aria-labelledby="sheet-title">
+    <form id="habit-form" method="dialog" novalidate>
+      <div class="sheet-handle" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <button type="button" class="text-btn" data-close>Annuler</button>
+        <h2 id="sheet-title">Nouvelle habitude</h2>
+        <button type="submit" class="text-btn strong">Enregistrer</button>
+      </div>
+
+      <label class="field">
+        <span>Nom</span>
+        <input name="name" type="text" maxlength="60" placeholder="Ex. Boire de l'eau" autocomplete="off" required>
+      </label>
+
+      <label class="field">
+        <span>Description <em>(facultatif)</em></span>
+        <textarea name="description" rows="2" maxlength="200" placeholder="Pourquoi cette habitude compte pour vous"></textarea>
+      </label>
+
+      <div class="field-row">
+        <label class="field grow">
+          <span>Objectif du jour</span>
+          <input name="target" type="text" maxlength="60" placeholder="Ex. 8 verres d'eau" autocomplete="off">
+        </label>
+        <label class="field narrow">
+          <span>Étapes</span>
+          <input name="targetCount" type="number" inputmode="numeric" min="1" max="99" value="1">
+        </label>
+      </div>
+      <p class="hint">« Étapes » = nombre de touches pour valider (ex. 8 pour 8 verres). Laissez 1 pour un simple oui/non.</p>
+
+      <fieldset class="field">
+        <legend>Fréquence</legend>
+        <div class="segmented">
+          <label><input type="radio" name="frequency" value="daily" checked><span>Tous les jours</span></label>
+          <label><input type="radio" name="frequency" value="weekdays"><span>Lun – Ven</span></label>
+          <label><input type="radio" name="frequency" value="custom"><span>Jours précis</span></label>
+        </div>
+        <div id="days-picker" class="days" hidden>
+          <label><input type="checkbox" name="days" value="1"><span>L</span></label>
+          <label><input type="checkbox" name="days" value="2"><span>M</span></label>
+          <label><input type="checkbox" name="days" value="3"><span>M</span></label>
+          <label><input type="checkbox" name="days" value="4"><span>J</span></label>
+          <label><input type="checkbox" name="days" value="5"><span>V</span></label>
+          <label><input type="checkbox" name="days" value="6"><span>S</span></label>
+          <label><input type="checkbox" name="days" value="0"><span>D</span></label>
+        </div>
+      </fieldset>
+
+      <label class="field">
+        <span>Rappel <em>(facultatif)</em></span>
+        <input name="reminder" type="time">
+      </label>
+
+      <p id="form-error" class="form-error" role="alert" hidden></p>
+
+      <button type="button" id="delete-btn" class="danger-btn" hidden>Supprimer cette habitude</button>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
